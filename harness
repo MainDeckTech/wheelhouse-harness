@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# Wheelhouse local test harness. Local only, never pushed.
+# Run `./harness help` for the commands.
+set -euo pipefail
+
+say()  { printf '\033[1;34m▸\033[0m %s\n' "$*"; }
+die()  { printf '\033[1;31m✗\033[0m %s\n' "$*" >&2; exit 1; }
+abspath() { (cd "$1" 2>/dev/null && pwd -P); }
+
+SELF="$(readlink -f "$0" 2>/dev/null || echo "$0")"
+HERE="$(cd "$(dirname "$SELF")" && pwd -P)"
+cd "$HERE"
+# harness.env holds the defaults; harness.local.env (untracked) overrides them.
+set -a; . ./harness.env; [ -f harness.local.env ] && . ./harness.local.env; set +a
+REPO="$(abspath "$REPO")" || die "product checkout not found (set REPO in harness.local.env)"
+SEEDS_DIR="$(abspath "$SEEDS_DIR")" || die "seed suite not found (set SEEDS_DIR in harness.local.env)"
+export REPO SEEDS_DIR
+# Compose reads every setting from the environment exported above.
+DC=(docker compose --progress quiet -f compose.yml)
+PANEL="http://127.0.0.1:${HARNESS_YARD_PORT}/__harness/"
+
+psql_db() { "${DC[@]}" exec -T -e PGOPTIONS=-cclient_min_messages=warning db psql -v ON_ERROR_STOP=1 -q -U harness "$@"; }
+
+wait_health() {   # service url
+  local i
+  for i in $(seq 1 120); do
+    if "${DC[@]}" exec -T panel wget -qO- "$2" >/dev/null 2>&1; then return 0; fi
+    sleep 1
+  done
+  die "$1 did not become healthy; see ./harness logs $1"
+}
+
+migrate() {
+  say "Applying migrations from $REPO"
+  "${DC[@]}" --profile oneshot run --rm migrate >/dev/null 2>"$HERE/.migrate.log" || { cat "$HERE/.migrate.log"; die "migrations failed"; }
+}
+
+start_all() {
+  "${DC[@]}" up -d db mail >/dev/null
+  "${DC[@]}" up -d --wait db >/dev/null
+  migrate
+  "${DC[@]}" up -d api portal-api yard portal panel gateway >/dev/null
+  wait_health api http://api:3001/health
+  wait_health portal-api http://portal-api:3002/health
+}
+
+has_db() { [ "$(psql_db -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = '$1'")" = "1" ]; }
+
+copy_db() {   # from to
+  "${DC[@]}" stop api portal-api >/dev/null
+  psql_db -d postgres -o /dev/null <<SQL
+SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname IN ('$1', '$2') AND pid <> pg_backend_pid();
+DROP DATABASE IF EXISTS "$2" WITH (FORCE);
+CREATE DATABASE "$2" TEMPLATE "$1";
+GRANT CONNECT, TEMPORARY ON DATABASE "$2" TO mdt_app_role, mdt_portal_role;
+SQL
+}
+
+hmac_key() {   # the development HMAC key the seeds hash contact emails with
+  local k
+  k="$(sed -n 's/.*"HmacKeyBase64"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+    "$REPO/api/src/MDT.Api/appsettings.Development.json" | head -n 1)"
+  [ -n "$k" ] || die "no HmacKeyBase64 in $REPO/api/src/MDT.Api/appsettings.Development.json"
+  printf '%s\n' "$k"
+}
+
+cmd_seed() {
+  [ -d "$SEEDS_DIR/commercial" ] || die "seed suite not found at $SEEDS_DIR/commercial"
+  say "Starting the database"
+  "${DC[@]}" up -d --wait db mail >/dev/null
+  "${DC[@]}" stop api portal-api >/dev/null 2>&1 || true
+  say "Recreating the harness database (snapshots are kept)"
+  psql_db -d postgres -o /dev/null <<'SQL'
+SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'wheelhouse' AND pid <> pg_backend_pid();
+DROP DATABASE IF EXISTS wheelhouse WITH (FORCE);
+CREATE DATABASE wheelhouse;
+SQL
+  migrate
+  local key; key="$(hmac_key)"
+  say "Loading the commercial demo world (Feeney Shipyard profile)"
+  for f in "$SEEDS_DIR"/commercial/*.sql; do
+    printf '   %s\n' "$(basename "$f")"
+    psql_db -d wheelhouse -v hmac_key_b64="$key" -f "/seeds/commercial/$(basename "$f")" >/dev/null \
+      || die "seed file $(basename "$f") failed"
+  done
+  psql_db -d wheelhouse -v hmac_key_b64="$key" >/dev/null <<'SQL'
+SELECT set_config('seed.hmac_key_b64', :'hmac_key_b64', false);
+UPDATE contacts SET email_hash = demo_email_hash(email)
+WHERE email LIKE '%@%' AND email_hash IS DISTINCT FROM demo_email_hash(email);
+SQL
+  say "Starting the APIs"
+  "${DC[@]}" up -d api portal-api yard portal panel gateway >/dev/null
+  wait_health api http://api:3001/health
+  wait_health portal-api http://portal-api:3002/health
+  say "Building the harness scenarios"
+  "${DC[@]}" exec -T panel node seed/scenarios.mjs || die "scenario build failed"
+  say "Saving this as the 'seeded' snapshot"
+  copy_db wheelhouse snap_seeded
+  psql_db -d postgres -c "COMMENT ON DATABASE snap_seeded IS 'harness seed $(date '+%Y-%m-%d %H:%M')'" >/dev/null
+  "${DC[@]}" start api portal-api >/dev/null
+  wait_health api http://api:3001/health
+  say "Seeded. Control page: $PANEL"
+}
+
+cmd_restore() {   # name
+  local name="${1:-seeded}"
+  has_db "snap_$name" || die "no snapshot '$name' (./harness snapshots lists them)"
+  say "Restoring snapshot '$name'"
+  copy_db "snap_$name" wheelhouse
+  migrate
+  "${DC[@]}" start api portal-api >/dev/null
+  wait_health api http://api:3001/health
+  wait_health portal-api http://portal-api:3002/health
+  say "Restored. $PANEL"
+}
+
+cmd_save() {   # name [note]
+  local name="${1:-}"; [[ "$name" =~ ^[a-z0-9_]{1,40}$ ]] || die "usage: ./harness save <name> [note]  (a-z 0-9 _)"
+  local note="${2:-saved $(date '+%Y-%m-%d %H:%M')}"
+  say "Saving the current database as '$name'"
+  copy_db wheelhouse "snap_$name"
+  psql_db -d postgres -c "COMMENT ON DATABASE \"snap_$name\" IS \$\$${note}\$\$" >/dev/null
+  "${DC[@]}" start api portal-api >/dev/null
+  wait_health api http://api:3001/health
+  say "Saved."
+}
+
+cmd_help() {
+  cat <<EOF
+Wheelhouse test harness: a separate local stack running $REPO
+
+  ./harness up           start everything (applies new migrations)
+  ./harness seed         rebuild the data from scratch: migrations, the commercial
+                         demo world, the harness scenarios; saved as 'seeded'
+  ./harness reset        back to the 'seeded' snapshot (same as restore seeded)
+  ./harness save NAME    save the current data as a snapshot
+  ./harness restore NAME restore a snapshot (then applies any newer migrations)
+  ./harness snapshots    list snapshots
+  ./harness rebuild      rebuild the two API images after API code changes
+  ./harness repo PATH    run another checkout or worktree (rebuilds)
+  ./harness down         stop the stack (data and snapshots stay)
+  ./harness status       containers and health
+  ./harness logs [SVC]   follow logs (api, portal-api, yard, portal, panel, gateway)
+  ./harness psql         psql into the harness database
+  ./harness open         open the control page
+
+  Control page  $PANEL
+  Yard app      http://127.0.0.1:${HARNESS_YARD_PORT}/
+  Portal        http://127.0.0.1:${HARNESS_PORTAL_PORT}/
+  Mail          http://127.0.0.1:${HARNESS_MAIL_PORT}/
+  Database      postgres://harness:harness@127.0.0.1:${HARNESS_DB_PORT}/wheelhouse
+
+The frontends hot-reload from the checkout. API changes need ./harness rebuild.
+EOF
+}
+
+case "${1:-help}" in
+  up)        start_all
+             has_db snap_seeded || say "No seeded data yet: run ./harness seed"
+             say "Up. Control page: $PANEL" ;;
+  seed)      cmd_seed ;;
+  reset)     cmd_restore seeded ;;
+  restore)   cmd_restore "${2:-}" ;;
+  save)      cmd_save "${2:-}" "${3:-}" ;;
+  snapshots) psql_db -d postgres -c "SELECT substr(datname, 6) AS snapshot, pg_size_pretty(pg_database_size(datname)) AS size, shobj_description(oid, 'pg_database') AS note FROM pg_database WHERE datname LIKE 'snap\_%' ORDER BY 1" ;;
+  rebuild)   say "Rebuilding the API images from $REPO"
+             "${DC[@]}" build migrate portal-api
+             migrate
+             "${DC[@]}" up -d --force-recreate api portal-api >/dev/null
+             wait_health api http://api:3001/health
+             wait_health portal-api http://portal-api:3002/health
+             say "APIs rebuilt and running." ;;
+  repo)      [ -d "${2:-}/api" ] || die "usage: ./harness repo /path/to/checkout"
+             new="$(abspath "$2")"
+             touch harness.local.env
+             { grep -v '^REPO=' harness.local.env || true; echo "REPO=$new"; } > harness.local.env.tmp
+             mv harness.local.env.tmp harness.local.env
+             say "Now running $new (saved in harness.local.env)"
+             exec "$0" rebuild-all ;;
+  rebuild-all) "${DC[@]}" build migrate portal-api yard portal
+             start_all
+             "${DC[@]}" up -d --force-recreate api portal-api yard portal >/dev/null
+             say "Up on $REPO" ;;
+  down)      "${DC[@]}" --profile oneshot stop ;;
+  status)    "${DC[@]}" ps --format 'table {{.Service}}\t{{.Status}}' ;;
+  logs)      shift; "${DC[@]}" logs -f --tail 100 "$@" ;;
+  psql)      "${DC[@]}" exec db psql -U harness -d wheelhouse ;;
+  open)      xdg-open "$PANEL" >/dev/null 2>&1 || open "$PANEL" 2>/dev/null || echo "$PANEL" ;;
+  help|-h|--help) cmd_help ;;
+  *)         die "unknown command '$1' (./harness help)" ;;
+esac

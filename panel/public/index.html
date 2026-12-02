@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wheelhouse harness</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --ink: #1d2430; --muted: #5f6b7a; --line: #e2e6eb;
+    --accent: #1f5fbf; --accent-ink: #fff; --chip: #eef1f5;
+    --ok: #1d7f4e; --warn: #9a6400; --bad: #b3261e; --label: #0d3f8a; --label-bg: #e6efff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12161c; --card: #1a2029; --ink: #e6e9ee; --muted: #9aa5b4; --line: #2b3340;
+      --accent: #5b9bff; --accent-ink: #0b1220; --chip: #252d39;
+      --ok: #5fcf95; --warn: #e5b35a; --bad: #ff8a80; --label: #b9d2ff; --label-bg: #1f2d47;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { position: sticky; top: 0; z-index: 2; background: var(--card); border-bottom: 1px solid var(--line);
+           display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; padding: 10px 20px; }
+  header h1 { font-size: 16px; margin: 0; }
+  header .repo { color: var(--muted); font-family: ui-monospace, monospace; font-size: 12px; }
+  header nav { margin-left: auto; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; background: var(--bad); }
+  .dot.up { background: var(--ok); }
+  main { max-width: 1280px; margin: 0 auto; padding: 18px 20px 60px; display: grid; gap: 18px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+  section h2 { font-size: 15px; margin: 0 0 4px; }
+  section > p.help { color: var(--muted); margin: 0 0 10px; font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { text-align: left; padding: 7px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; color: var(--muted); font-size: 12px; border-top: none; white-space: nowrap; }
+  td.act { width: 1%; white-space: nowrap; }
+  .muted { color: var(--muted); }
+  .small { font-size: 12px; }
+  .lbl { display: inline-block; font-weight: 600; color: var(--label); background: var(--label-bg); border-radius: 5px; padding: 1px 7px; }
+  .chip { display: inline-block; background: var(--chip); border-radius: 10px; padding: 0 8px; font-size: 12px; margin: 1px 3px 1px 0; white-space: nowrap; }
+  .chip.warn { color: var(--warn); } .chip.bad { color: var(--bad); } .chip.ok { color: var(--ok); }
+  .btn { display: inline-block; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); border-radius: 6px;
+         padding: 4px 11px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+  .btn:hover { text-decoration: none; filter: brightness(1.08); }
+  .btn.ghost { background: transparent; color: var(--accent); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .tabs { display: flex; gap: 6px; margin: 6px 0 10px; flex-wrap: wrap; align-items: center; }
+  .tabs button { border: 1px solid var(--line); background: transparent; color: var(--ink); border-radius: 6px; padding: 4px 10px; font: inherit; cursor: pointer; }
+  .tabs button[aria-pressed="true"] { background: var(--chip); border-color: var(--accent); }
+  input[type=search], input[type=text], select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
+         border-radius: 6px; padding: 4px 8px; }
+  input[type=search] { min-width: 240px; }
+  .row-sep td { background: var(--bg); color: var(--muted); font-size: 12px; font-weight: 600; }
+  .grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
+  @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+  .scroll { overflow-x: auto; }
+  #busy { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 5; align-items: center; justify-content: center; }
+  #busy div { background: var(--card); padding: 18px 24px; border-radius: 10px; border: 1px solid var(--line); }
+  .err { color: var(--bad); white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Wheelhouse harness</h1>
+  <span class="repo" id="repo"></span>
+  <span class="small"><span class="dot" id="h-api"></span>Yard API</span>
+  <span class="small"><span class="dot" id="h-portal"></span>Portal API</span>
+  <nav>
+    <label class="small muted">Yard user
+      <select id="who"></select>
+    </label>
+    <a id="l-yard" target="_blank">Yard app ↗</a>
+    <a id="l-portal" target="_blank">Portal ↗</a>
+    <a id="l-mail" target="_blank">Mail ↗</a>
+  </nav>
+</header>
+<div id="busy"><div id="busy-text">Working…</div></div>
+<main>
+  <section>
+    <h2>Scenarios</h2>
+    <p class="help">Projects the harness built for the ship check flows. Open goes into the yard as the user picked at the top, on the right tab.</p>
+    <div class="scroll"><table id="scenarios"></table></div>
+  </section>
+
+  <section>
+    <h2>Supplier Portal</h2>
+    <p class="help">Open lands in the portal as that supplier, on a fresh link. Labelled rows are the states worth a look; every other invitation is below them.</p>
+    <div class="tabs">
+      <button id="t-vendor" aria-pressed="true">Vendors</button>
+      <button id="t-sub" aria-pressed="false">Subcontractors</button>
+      <input type="search" id="q" placeholder="Filter: supplier, RFQ, project, status…">
+      <label class="small"><input type="checkbox" id="all"> show every invitation</label>
+    </div>
+    <div class="scroll"><table id="portal"></table></div>
+  </section>
+
+  <div class="grid2">
+    <section>
+      <h2>Sign in to the yard as</h2>
+      <p class="help">Opens the yard app signed in as that person (Development sign-in, no password).</p>
+      <div class="scroll"><table id="users"></table></div>
+    </section>
+    <section>
+      <h2>Snapshots</h2>
+      <p class="help">Restore puts the whole database back to a saved state in a few seconds (the APIs restart). <b>seeded</b> is what <code>./harness seed</code> built. After pulling new migrations, restore an older snapshot with <code>./harness restore NAME</code>, which applies them.</p>
+      <table id="snaps"></table>
+      <p class="small" style="margin-top:12px">
+        Save the current data as
+        <input type="text" id="snap-name" placeholder="name_like_this" size="16">
+        <input type="text" id="snap-note" placeholder="note (optional)" size="22">
+        <button class="btn" id="snap-save">Save</button>
+      </p>
+    </section>
+  </div>
+  <p class="err" id="err"></p>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const fmtDate = (d) => (d ? String(d).slice(0, 10) : "");
+let S = null, kind = "vendor";
+
+function whoEmail() { return $("who").value || "admin@hpsr.local"; }
+function signinUrl(email, next) {
+  return `${S.origins.yard}/__harness/signin?email=${encodeURIComponent(email)}&next=${encodeURIComponent(next || "/")}`;
+}
+
+async function load() {
+  const r = await fetch("/__harness/api/state", { cache: "no-store" });
+  S = await r.json();
+  render();
+}
+
+function chipsFor(r) {
+  const c = [`<span class="chip">${esc(r.status)}</span>`];
+  if (r.ship_check_id) {
+    const s = r.ship_check_cancelled ? "cancelled"
+      : r.ship_check_decided >= r.ship_check_lines && r.ship_check_lines ? "go-ahead given"
+      : r.ship_check_answered ? `answered ${r.ship_check_answered}/${r.ship_check_lines}` : `ship check: ${r.ship_check_lines} lines`;
+    c.push(`<span class="chip ${r.ship_check_answered && !r.ship_check_decided ? "warn" : "ok"}">${esc(s)}</span>`);
+  }
+  if (r.revoked_at) c.push(`<span class="chip bad">link revoked</span>`);
+  else if (r.expired) c.push(`<span class="chip bad">link expired</span>`);
+  if (r.declined_at) c.push(`<span class="chip bad">declined</span>`);
+  if (kind === "vendor" && !r.viewed_at && !r.revoked_at) c.push(`<span class="chip">not opened</span>`);
+  if (!r.sent_at) c.push(`<span class="chip warn">not sent</span>`);
+  return c.join("");
+}
+
+function render() {
+  $("repo").textContent = S.repo || "";
+  $("h-api").className = "dot" + (S.health.api ? " up" : "");
+  $("h-portal").className = "dot" + (S.health.portal_api ? " up" : "");
+  $("l-yard").href = S.origins.yard + "/";
+  $("l-portal").href = S.origins.portal + "/";
+  $("l-mail").href = S.origins.mail + "/";
+
+  // users (and the picker at the top)
+  const users = Array.isArray(S.users) ? S.users : [];
+  const keep = $("who").value;
+  $("who").innerHTML = users.map((u) => `<option value="${esc(u.email)}">${esc(u.full_name)} (${esc(u.access_level)})</option>`).join("");
+  $("who").value = keep || S.defaultUser;
+  $("users").innerHTML = `<tr><th>Person</th><th>Access</th><th>Roles</th><th></th></tr>` + users.map((u) => `
+    <tr><td>${esc(u.full_name)}<div class="small muted">${esc(u.email)}</div></td>
+        <td>${esc(u.access_level)}</td>
+        <td class="small muted" title="${esc(u.roles)}">${u.role_count ? `${u.role_count} roles` : (u.access_level === "staff" ? "none" : "all (admin)")}</td>
+        <td class="act"><a class="btn" target="_blank" href="${esc(signinUrl(u.email, "/"))}">Sign in ↗</a></td></tr>`).join("");
+
+  // scenarios
+  const sc = Array.isArray(S.scenarios) ? S.scenarios : [];
+  $("scenarios").innerHTML = sc.length
+    ? `<tr><th>Scenario</th><th>What to do there</th><th>Project</th><th></th></tr>` + sc.map((s) => `
+      <tr><td><span class="lbl">${esc(s.label)}</span></td><td>${esc(s.note)}</td><td class="small muted">${esc(s.project)}</td>
+          <td class="act"><a class="btn" target="_blank" href="${esc(signinUrl(whoEmail(), `/projects/${s.project_id}?tab=${s.tab || "overview"}`))}">Open ↗</a></td></tr>`).join("")
+    : `<tr><td class="muted">No harness scenarios in this database. <code>./harness seed</code> builds them.</td></tr>`;
+
+  renderPortal();
+
+  // snapshots
+  const snaps = Array.isArray(S.snapshots) ? S.snapshots : [];
+  $("snaps").innerHTML = `<tr><th>Snapshot</th><th>Note</th><th>Size</th><th></th></tr>` + snaps.map((s) => `
+    <tr><td><b>${esc(s.name)}</b></td><td class="small muted">${esc(s.note)}</td><td class="small muted">${esc(s.size)}</td>
+        <td class="act"><button class="btn" data-restore="${esc(s.name)}">Restore</button>
+        ${s.name === "seeded" ? "" : `<button class="btn ghost" data-del="${esc(s.name)}">Delete</button>`}</td></tr>`).join("");
+
+  const errs = ["vendors", "subs", "users", "snapshots", "scenarios"].filter((k) => S[k] && S[k].error).map((k) => `${k}: ${S[k].error}`);
+  $("err").textContent = errs.join("\n");
+}
+
+function renderPortal() {
+  const rows = (kind === "vendor" ? S.vendors : S.subs);
+  if (!Array.isArray(rows)) { $("portal").innerHTML = ""; return; }
+  $("t-vendor").textContent = `Vendors (${Array.isArray(S.vendors) ? S.vendors.length : 0})`;
+  $("t-sub").textContent = `Subcontractors (${Array.isArray(S.subs) ? S.subs.length : 0})`;
+  const q = $("q").value.trim().toLowerCase();
+  const showAll = $("all").checked || q;
+  const hit = (r) => !q || [r.party, r.ref, r.title, r.project, r.status, r.harness_label].join(" ").toLowerCase().includes(q);
+  const labelled = rows.filter((r) => r.harness_label && hit(r));
+  const rest = showAll ? rows.filter((r) => !r.harness_label && hit(r)) : [];
+  const line = (r) => {
+    const open = `${S.origins.portal}/__harness/open/${kind}/${r.id}`;
+    const extend = r.expired && !r.revoked_at ? ` <a class="btn ghost" target="_blank" href="${esc(open)}?extend=1" title="Push the link 30 days out, then open">Extend + open</a>` : "";
+    return `<tr>
+      <td class="act"><a class="btn" target="_blank" href="${esc(open)}">Open ↗</a>${extend}</td>
+      <td>${r.harness_label ? `<span class="lbl">${esc(r.harness_label)}</span> ` : ""}<b>${esc(r.party)}</b>
+          ${r.harness_note ? `<div class="small muted">${esc(r.harness_note)}</div>` : ""}</td>
+      <td class="small">${esc(r.ref)}${r.title ? `<div class="muted">${esc(r.title)}</div>` : ""}</td>
+      <td class="small muted">${esc(r.project)}</td>
+      <td>${chipsFor(r)}</td>
+      <td class="small muted">${r.due_date ? "due " + esc(fmtDate(r.due_date)) : ""}</td></tr>`;
+  };
+  const hidden = rows.filter((r) => !r.harness_label).length;
+  $("portal").innerHTML = `<tr><th></th><th>${kind === "vendor" ? "Vendor" : "Subcontractor"}</th><th>${kind === "vendor" ? "RFQ" : "Package"}</th><th>Project</th><th>State</th><th></th></tr>`
+    + labelled.map(line).join("")
+    + (rest.length ? `<tr class="row-sep"><td colspan="6">Every other invitation</td></tr>` + rest.map(line).join("") : "")
+    + (!showAll && hidden ? `<tr><td colspan="6" class="small muted">${hidden} more: tick "show every invitation" or type a filter.</td></tr>` : "")
+    + (!labelled.length && !rest.length ? `<tr><td colspan="6" class="muted">Nothing matches.</td></tr>` : "");
+}
+
+async function post(path, body, text) {
+  $("busy-text").textContent = text;
+  $("busy").style.display = "flex";
+  try {
+    const r = await fetch("/__harness/api/" + path, { method: "POST", headers: { "content-type": "application/json", "X-Harness": "1" }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || r.status);
+    if (j.ok === false) throw new Error("The APIs did not come back healthy: ./harness logs api");
+  } catch (e) {
+    alert(String(e.message || e));
+  } finally {
+    $("busy").style.display = "none";
+    await load();
+  }
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("button");
+  if (!t) return;
+  if (t.dataset.restore && confirm(`Replace the current data with snapshot "${t.dataset.restore}"?`)) post("restore", { name: t.dataset.restore }, `Restoring ${t.dataset.restore}…`);
+  if (t.dataset.del && confirm(`Delete snapshot "${t.dataset.del}"?`)) post("snapshot/delete", { name: t.dataset.del }, "Deleting…");
+});
+$("snap-save").onclick = () => {
+  const name = $("snap-name").value.trim().toLowerCase();
+  if (!/^[a-z0-9_]{1,40}$/.test(name)) { alert("Name: a-z, 0-9 and _ only."); return; }
+  post("snapshot", { name, note: $("snap-note").value }, `Saving ${name}…`).then(() => { $("snap-name").value = ""; $("snap-note").value = ""; });
+};
+$("t-vendor").onclick = () => { kind = "vendor"; $("t-vendor").setAttribute("aria-pressed", "true"); $("t-sub").setAttribute("aria-pressed", "false"); renderPortal(); };
+$("t-sub").onclick = () => { kind = "sub"; $("t-sub").setAttribute("aria-pressed", "true"); $("t-vendor").setAttribute("aria-pressed", "false"); renderPortal(); };
+$("q").oninput = renderPortal;
+$("all").onchange = renderPortal;
+$("who").onchange = render;
+load();
+setInterval(() => { if ($("busy").style.display !== "flex" && !document.hidden) load(); }, 15000);
+</script>
+</body>
+</html>

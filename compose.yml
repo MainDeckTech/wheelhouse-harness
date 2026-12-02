@@ -1,0 +1,188 @@
+# Wheelhouse local test harness: a second, separate stack beside the dev stack.
+# Own compose project (whharness), own database volume, own ports, all on
+# 127.0.0.1. It runs whatever is checked out in $REPO:
+#   - the two APIs are built into images from $REPO (`harness rebuild` after
+#     API changes; nothing writes into the repo's api/ tree),
+#   - the two SPAs run Vite over $REPO's source mounted read-only (hot reload),
+#   - the gateway puts the control page (/__harness/) on both SPA origins so it
+#     can sign you in and open portal links without email.
+# Never pushed anywhere. Driven by ./harness.
+name: whharness
+
+x-dotnet-dev-env: &dotnet-dev-env
+  ASPNETCORE_ENVIRONMENT: Development
+  Serilog__MinimumLevel__Default: Information
+  Serilog__MinimumLevel__Override__Microsoft.AspNetCore: Warning
+  # One person clicking through many links and a scenario script: the
+  # production per-IP windows (10 portal opens a minute) would get in the way.
+  RateLimit__PermitLimit: "5000"
+  RateLimit__SessionPermitLimit: "1000"
+  RateLimit__AuthPermitLimit: "1000"
+  RateLimit__UploadPermitLimit: "1000"
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: harness
+      POSTGRES_PASSWORD: harness
+      POSTGRES_DB: wheelhouse
+    ports:
+      - "127.0.0.1:${HARNESS_DB_PORT:-5442}:5432"
+    volumes:
+      - pg:/var/lib/postgresql/data
+      # The demo seed suite (read-only) for `harness seed`.
+      - ${SEEDS_DIR}:/seeds:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U harness -d postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  mail:
+    image: axllent/mailpit:v1.31.3
+    ports:
+      - "127.0.0.1:${HARNESS_MAIL_PORT:-8135}:8025"
+
+  migrate:
+    build:
+      context: ${REPO}
+      dockerfile: Dockerfile.dotnet
+      target: api
+    image: whharness-api
+    command: ["--migrate-only"]
+    environment:
+      <<: *dotnet-dev-env
+      ConnectionStrings__DefaultConnection: "Host=db;Port=5432;Database=wheelhouse;Username=harness;Password=harness;SSL Mode=Disable"
+      Portal__DbPassword: harness-portal
+      App__DbPassword: harness-app
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    profiles: ["oneshot"]
+
+  api:
+    image: whharness-api
+    environment:
+      <<: *dotnet-dev-env
+      ASPNETCORE_URLS: http://+:3001
+      ConnectionStrings__DefaultConnection: "Host=db;Port=5432;Database=wheelhouse;Username=mdt_app_role;Password=harness-app;SSL Mode=Disable"
+      Migrations__RunOnStartup: "false"
+      Auth__DevSignIn: "true"
+      Auth__RequireMfa: "false"
+      Auth__AppBaseUrl: http://127.0.0.1:${HARNESS_YARD_PORT:-5273}
+      Portal__PublicBaseUrl: http://127.0.0.1:${HARNESS_PORTAL_PORT:-5274}
+      Internal__SharedSecret: harness-internal-secret-not-for-production-0001
+      Email__Provider: smtp
+      Email__Smtp__Host: mail
+      Email__Smtp__Port: "1025"
+      Email__Smtp__AllowOpportunisticTls: "true"
+      # Imports replay a mock template when one is loaded (harness never calls OpenAI).
+      ImportMock__Enabled: ${IMPORT_MOCK:-false}
+    depends_on:
+      db:
+        condition: service_healthy
+    tmpfs:
+      - /tmp
+      - /home/appuser:mode=1777
+
+  portal-api:
+    build:
+      context: ${REPO}
+      dockerfile: Dockerfile.dotnet
+      target: portal-api
+    image: whharness-portal-api
+    environment:
+      <<: *dotnet-dev-env
+      ASPNETCORE_URLS: http://+:3002
+      ConnectionStrings__DefaultConnection: "Host=db;Port=5432;Database=wheelhouse;Username=mdt_portal_role;Password=harness-portal;SSL Mode=Disable"
+      Portal__SessionSecret: harness-portal-session-secret-not-for-production-0001
+      AllowedOrigins: http://127.0.0.1:${HARNESS_PORTAL_PORT:-5274}
+      Internal__ApiBaseUrl: http://api:3001
+      Internal__SharedSecret: harness-internal-secret-not-for-production-0001
+    depends_on:
+      db:
+        condition: service_healthy
+    tmpfs:
+      - /tmp
+      - /home/appuser:mode=1777
+
+  yard:
+    build:
+      context: ${REPO}/app-primary
+      dockerfile: ../Dockerfile.web.dev
+      target: app-primary
+    image: whharness-yard
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "5173", "--strictPort"]
+    volumes:
+      - ${REPO}/app-primary/src:/app/src:ro
+      - ${REPO}/app-primary/public:/app/public:ro
+      - ${REPO}/shared:/shared:ro
+      - ${REPO}/tsconfig.app.base.json:/tsconfig.app.base.json:ro
+      - ${REPO}/tsconfig.node.base.json:/tsconfig.node.base.json:ro
+      - ${REPO}/vite.base.mts:/vite.base.mts:ro
+      - ${REPO}/eslint.base.mjs:/eslint.base.mjs:ro
+    environment:
+      API_TARGET: http://api:3001
+      VITE_DEV_LOGIN_EMAIL: ${YARD_LOGIN_EMAIL:-admin@hpsr.local}
+      # Bind-mounted source on Linux gets inotify; polling is the fallback.
+      CHOKIDAR_USEPOLLING: "false"
+
+  portal:
+    build:
+      context: ${REPO}/app-secondary
+      dockerfile: ../Dockerfile.web.dev
+      target: app-secondary
+    image: whharness-portal
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "5174", "--strictPort"]
+    volumes:
+      - ${REPO}/app-secondary/src:/app/src:ro
+      - ${REPO}/app-secondary/public:/app/public:ro
+      - ${REPO}/shared:/shared:ro
+      - ${REPO}/tsconfig.app.base.json:/tsconfig.app.base.json:ro
+      - ${REPO}/tsconfig.node.base.json:/tsconfig.node.base.json:ro
+      - ${REPO}/vite.base.mts:/vite.base.mts:ro
+      - ${REPO}/eslint.base.mjs:/eslint.base.mjs:ro
+    environment:
+      PORTAL_API_TARGET: http://portal-api:3002
+
+  panel:
+    build: ./panel
+    image: whharness-panel
+    environment:
+      PGHOST: db
+      PGUSER: harness
+      PGPASSWORD: harness
+      PGDATABASE: wheelhouse
+      YARD_ORIGIN: http://127.0.0.1:${HARNESS_YARD_PORT:-5273}
+      PORTAL_ORIGIN: http://127.0.0.1:${HARNESS_PORTAL_PORT:-5274}
+      MAIL_ORIGIN: http://127.0.0.1:${HARNESS_MAIL_PORT:-8135}
+      COMPOSE_PROJECT: whharness
+      HARNESS_REPO: ${REPO}
+      YARD_LOGIN_EMAIL: ${YARD_LOGIN_EMAIL:-admin@hpsr.local}
+    volumes:
+      # Reset restarts the two API containers around the database swap.
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./panel/public:/panel/public:ro
+      - ./panel/server.mjs:/panel/server.mjs:ro
+      # The scenario builder runs here: it has pg and reaches both APIs directly.
+      - ./seed:/panel/seed:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+  gateway:
+    image: nginx:1.29-alpine
+    ports:
+      - "127.0.0.1:${HARNESS_YARD_PORT:-5273}:5273"
+      - "127.0.0.1:${HARNESS_PORTAL_PORT:-5274}:5274"
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - yard
+      - portal
+      - panel
+
+volumes:
+  pg:
