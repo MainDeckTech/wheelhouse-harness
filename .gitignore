@@ -1,4 +1,25 @@
-harness.local.env
-harness.local.env.tmp
-.migrate.log
+# Per-machine settings
+local.env
+*.local.env
+*.local.env.tmp
+.env
+
+# Logs and scratch output
+*.log
+tmp/
+scratch/
+
+# Database dumps taken from a running harness
+*.dump
+*.sql.gz
+
+# Node
 node_modules/
+
+# Editors and OS files
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db

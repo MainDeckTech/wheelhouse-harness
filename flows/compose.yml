@@ -1,13 +1,13 @@
-# Wheelhouse local test harness: a second, separate stack beside the dev stack.
-# Own compose project (whharness), own database volume, own ports, all on
+# Flows harness: a second, separate stack beside the dev stack.
+# Own compose project (wh-flows), own database volume, own ports, all on
 # 127.0.0.1. It runs whatever is checked out in $REPO:
 #   - the two APIs are built into images from $REPO (`harness rebuild` after
 #     API changes; nothing writes into the repo's api/ tree),
 #   - the two SPAs run Vite over $REPO's source mounted read-only (hot reload),
 #   - the gateway puts the control page (/__harness/) on both SPA origins so it
 #     can sign you in and open portal links without email.
-# Never pushed anywhere. Driven by ./harness.
-name: whharness
+# Driven by ./harness, which exports every ${...} used here.
+name: wh-flows
 
 x-dotnet-dev-env: &dotnet-dev-env
   ASPNETCORE_ENVIRONMENT: Development
@@ -49,7 +49,7 @@ services:
       context: ${REPO}
       dockerfile: Dockerfile.dotnet
       target: api
-    image: whharness-api
+    image: wh-flows-api
     command: ["--migrate-only"]
     environment:
       <<: *dotnet-dev-env
@@ -63,7 +63,7 @@ services:
     profiles: ["oneshot"]
 
   api:
-    image: whharness-api
+    image: wh-flows-api
     environment:
       <<: *dotnet-dev-env
       ASPNETCORE_URLS: http://+:3001
@@ -92,7 +92,7 @@ services:
       context: ${REPO}
       dockerfile: Dockerfile.dotnet
       target: portal-api
-    image: whharness-portal-api
+    image: wh-flows-portal-api
     environment:
       <<: *dotnet-dev-env
       ASPNETCORE_URLS: http://+:3002
@@ -113,7 +113,7 @@ services:
       context: ${REPO}/app-primary
       dockerfile: ../Dockerfile.web.dev
       target: app-primary
-    image: whharness-yard
+    image: wh-flows-yard
     command: ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "5173", "--strictPort"]
     volumes:
       - ${REPO}/app-primary/src:/app/src:ro
@@ -126,15 +126,16 @@ services:
     environment:
       API_TARGET: http://api:3001
       VITE_DEV_LOGIN_EMAIL: ${YARD_LOGIN_EMAIL:-admin@hpsr.local}
-      # Bind-mounted source on Linux gets inotify; polling is the fallback.
-      CHOKIDAR_USEPOLLING: "false"
+      # Bind-mounted source on Linux gets file events; HARNESS_WATCH_POLL=true
+      # (harness.local.env) switches to polling where they do not arrive.
+      CHOKIDAR_USEPOLLING: ${HARNESS_WATCH_POLL:-false}
 
   portal:
     build:
       context: ${REPO}/app-secondary
       dockerfile: ../Dockerfile.web.dev
       target: app-secondary
-    image: whharness-portal
+    image: wh-flows-portal
     command: ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "5174", "--strictPort"]
     volumes:
       - ${REPO}/app-secondary/src:/app/src:ro
@@ -149,7 +150,7 @@ services:
 
   panel:
     build: ./panel
-    image: whharness-panel
+    image: wh-flows-panel
     environment:
       PGHOST: db
       PGUSER: harness
@@ -158,7 +159,7 @@ services:
       YARD_ORIGIN: http://127.0.0.1:${HARNESS_YARD_PORT:-5273}
       PORTAL_ORIGIN: http://127.0.0.1:${HARNESS_PORTAL_PORT:-5274}
       MAIL_ORIGIN: http://127.0.0.1:${HARNESS_MAIL_PORT:-8135}
-      COMPOSE_PROJECT: whharness
+      COMPOSE_PROJECT: wh-flows
       HARNESS_REPO: ${REPO}
       YARD_LOGIN_EMAIL: ${YARD_LOGIN_EMAIL:-admin@hpsr.local}
     volumes:

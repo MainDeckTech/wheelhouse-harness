@@ -14,7 +14,7 @@ const SNAP_PREFIX = "snap_";
 const YARD = process.env.YARD_ORIGIN;
 const PORTAL = process.env.PORTAL_ORIGIN;
 const MAIL = process.env.MAIL_ORIGIN;
-const PROJECT = process.env.COMPOSE_PROJECT || "whharness";
+const PROJECT = process.env.COMPOSE_PROJECT || "wh-flows";
 const API_CONTAINERS = [`${PROJECT}-api-1`, `${PROJECT}-portal-api-1`];
 
 // ── database ────────────────────────────────────────────────────────────────

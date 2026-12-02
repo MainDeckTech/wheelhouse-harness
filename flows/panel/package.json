@@ -1,5 +1,5 @@
 {
-  "name": "whharness-panel",
+  "name": "wh-flows-panel",
   "private": true,
   "type": "module",
   "dependencies": {

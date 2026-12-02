@@ -1,0 +1,9 @@
+# Everything here runs in bash or inside Linux containers: keep LF line endings
+# even on a Windows checkout (a CRLF breaks a bash script).
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.gif binary
+*.pdf binary
+*.zip binary
