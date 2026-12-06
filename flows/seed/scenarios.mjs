@@ -134,7 +134,7 @@ async function answerVendorShipCheck(portal, w, plate, who, note) {
   const check = await portal("GET", "/vendor/ship-check");
   await portal("POST", "/vendor/ship-check", {
     answers: [
-      { ship_check_line_id: lineByPn(check.lines, "PL-38").id, quantity: plate, unit: "SF" },
+      { ship_check_line_id: lineByPn(check.lines, "PL-38").id, quantity: plate, unit: "SQFT" },
       { ship_check_line_id: lineByPn(check.lines, "FB-3").id, quantity: 120, unit: "LF" },
     ],
     notes: [{ work_item_id: w.deck, note }],
@@ -235,7 +235,7 @@ for (const answered of [false, true]) {
     const portal = await portalAs("sub", invX);
     const view = await portal("GET", "/package");
     const answers = view.ship_check.lines.map((l) => (l.kind === "service"
-      ? { ship_check_line_id: l.id, quantity: 3200, unit: "SF" }
+      ? { ship_check_line_id: l.id, quantity: 3200, unit: "SQFT" }
       : { ship_check_line_id: l.id, quantity: 140, unit: "GAL" }));
     await portal("POST", "/ship-check", { answers, notes: [{ work_item_id: w.coat, note: "Pitting heavier aft of frame 60" }] });
     await labelProject(w.project, "Sub ship check answered", "Needs action → go-ahead on the sub's numbers (3,200 SF, 140 GAL).");
